@@ -1,4 +1,4 @@
-"""Milestone 2 & 3 ingestion runner: fetch raw sources and extract clean text."""
+"""Milestone 2, 3 & 4 ingestion runner: fetch raw sources, extract text, and chunk."""
 
 from __future__ import annotations
 
@@ -12,13 +12,13 @@ import requests
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from agent.database.connection import get_connection, init_schema, load_env
-from agent.extractor import (
+from agent.content_extractor import (
     ExtractionResult,
     extract_source,
     fetch_extractable_sources,
     is_already_extracted,
 )
+from agent.database.connection import get_connection, init_schema, load_env
 from agent.source_fetcher import (
     DEFAULT_MAX_BYTES,
     DEFAULT_MAX_RETRIES,
@@ -28,6 +28,16 @@ from agent.source_fetcher import (
     process_source,
 )
 from agent.source_registry import list_sources, load_sources_from_csv, register_sources
+from agent.text_chunker import (
+    DEFAULT_MAX_WORDS,
+    DEFAULT_MIN_WORDS,
+    DEFAULT_OVERLAP_WORDS,
+    DEFAULT_TARGET_WORDS,
+    ChunkConfig,
+    ChunkSourceResult,
+    chunk_source,
+    is_already_chunked,
+)
 
 MILESTONE_1_TITLES = [
     "Python Documentation",
@@ -57,9 +67,12 @@ def run_ingestion_batch(
     stage: str = "all",
     source_id: int | None = None,
     force_extract: bool = False,
+    force_chunk: bool = False,
+    chunk_config: ChunkConfig | None = None,
 ) -> dict:
-    """Run Milestone 2 (fetch) and/or Milestone 3 (extract) against Neon PostgreSQL."""
+    """Run Milestone 2 (fetch), Milestone 3 (extract), and/or Milestone 4 (chunk) against Neon."""
     log = configure_logging()
+    effective_chunk_config = chunk_config or ChunkConfig()
 
     print("=" * 48)
     print("       QUIZMENTOR AI - SOURCE INGESTION")
@@ -72,10 +85,20 @@ def run_ingestion_batch(
 
     fetch_results: list[ProcessResult] = []
     extract_results: list[ExtractionResult] = []
+    chunk_results: list[ChunkSourceResult] = []
     claimed_sources: list[dict] = []
-    extract_candidates: list[dict] = []
     skipped_already_extracted = 0
+    skipped_already_chunked = 0
     all_rows: list[dict] = []
+
+    def _select_processing_candidates(conn) -> list[dict]:
+        if source_id is not None:
+            all_current = list_sources(conn)
+            matched = [r for r in all_current if int(r["id"]) == source_id]
+            if not matched:
+                raise RuntimeError(f"Source ID {source_id} not found in database.")
+            return matched
+        return fetch_extractable_sources(conn, limit=limit)
 
     with get_connection() as conn:
         init_schema(conn)
@@ -118,14 +141,7 @@ def run_ingestion_batch(
                     print()
 
         if stage in {"extract", "all"}:
-            if source_id is not None:
-                all_current = list_sources(conn)
-                extract_candidates = [r for r in all_current if int(r["id"]) == source_id]
-                if not extract_candidates:
-                    raise RuntimeError(f"Source ID {source_id} not found in database.")
-            else:
-                extract_candidates = fetch_extractable_sources(conn, limit=limit)
-
+            extract_candidates = _select_processing_candidates(conn)
             log.info("Found %d processing source(s) to check for extraction.", len(extract_candidates))
             print()
 
@@ -147,20 +163,49 @@ def run_ingestion_batch(
                     print(f"[ERROR] Failed extract ID {ext_result.source_id}: {ext_result.error_message}")
                 print()
 
+        if stage in {"chunk", "all"}:
+            chunk_candidates = _select_processing_candidates(conn)
+            log.info("Found %d processing source(s) to check for chunking.", len(chunk_candidates))
+            print()
+
+            for source in chunk_candidates:
+                sid = int(source["id"])
+                if not force_chunk and is_already_chunked(sid):
+                    skipped_already_chunked += 1
+                    log.info("Skipping source ID %s (%s): already chunked.", sid, source["title"])
+                    continue
+
+                chk_result = chunk_source(source, conn=conn, config=effective_chunk_config)
+                chunk_results.append(chk_result)
+                if chk_result.chunk_status == "success" and chk_result.chunks_file_path:
+                    print(
+                        f"[SUCCESS] Chunks saved: {Path(chk_result.chunks_file_path).name} "
+                        f"({chk_result.chunk_count} chunks, {chk_result.total_words} words)"
+                    )
+                else:
+                    print(f"[ERROR] Failed chunk ID {chk_result.source_id}: {chk_result.error_message}")
+                print()
+
         all_rows = list_sources(conn)
 
     fetch_succeeded = sum(1 for r in fetch_results if r.status == "processing")
     fetch_failed = sum(1 for r in fetch_results if r.status == "failed")
     extract_succeeded = sum(1 for r in extract_results if r.extraction_status == "success")
     extract_failed = sum(1 for r in extract_results if r.extraction_status == "failed")
+    chunk_succeeded = sum(1 for r in chunk_results if r.chunk_status == "success")
+    chunk_failed = sum(1 for r in chunk_results if r.chunk_status == "failed")
 
     log.info(
-        "Ingestion batch completed: fetched=%d/%d, extracted=%d/%d, skipped_extracted=%d",
+        "Ingestion batch completed: fetched=%d/%d, extracted=%d/%d (skipped=%d), "
+        "chunked=%d/%d (skipped=%d)",
         fetch_succeeded,
         len(claimed_sources),
         extract_succeeded,
         len(extract_results),
         skipped_already_extracted,
+        chunk_succeeded,
+        len(chunk_results),
+        skipped_already_chunked,
     )
 
     print("=" * 48)
@@ -173,6 +218,9 @@ def run_ingestion_batch(
     print(f"Extraction attempted: {len(extract_results)} (skipped existing: {skipped_already_extracted})")
     print(f"Successfully extracted: {extract_succeeded}")
     print(f"Extraction failed: {extract_failed}")
+    print(f"Chunking attempted: {len(chunk_results)} (skipped existing: {skipped_already_chunked})")
+    print(f"Successfully chunked: {chunk_succeeded}")
+    print(f"Chunking failed: {chunk_failed}")
     print()
     print("Database status:")
     for row in all_rows:
@@ -190,31 +238,65 @@ def run_ingestion_batch(
         "extract_failed": extract_failed,
         "extract_skipped": skipped_already_extracted,
         "extract_results": extract_results,
+        "chunk_attempted": len(chunk_results),
+        "chunk_succeeded": chunk_succeeded,
+        "chunk_failed": chunk_failed,
+        "chunk_skipped": skipped_already_chunked,
+        "chunk_results": chunk_results,
         "all_rows": all_rows,
     }
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse CLI arguments for Milestone 2 & 3 ingestion."""
+    """Parse CLI arguments for Milestone 2, 3 & 4 ingestion."""
     parser = argparse.ArgumentParser(
-        description="QuizMentor AI — Source Fetcher & Content Extractor",
+        description="QuizMentor AI — Source Fetcher, Content Extractor & Text Chunker",
     )
     parser.add_argument(
         "--stage",
-        choices=("all", "fetch", "extract"),
+        choices=("all", "fetch", "extract", "chunk"),
         default="all",
-        help="Pipeline stage(s) to run: 'fetch', 'extract', or 'all' (default: all).",
+        help="Pipeline stage(s) to run: 'fetch', 'extract', 'chunk', or 'all' (default: all).",
     )
     parser.add_argument(
         "--source-id",
         type=int,
         default=None,
-        help="Optional specific source ID to extract (used with --stage extract).",
+        help="Optional specific source ID to process (used with --stage extract or chunk).",
     )
     parser.add_argument(
         "--force-extract",
         action="store_true",
         help="Re-extract even if extracted text already exists for a source.",
+    )
+    parser.add_argument(
+        "--force-chunk",
+        action="store_true",
+        help="Re-chunk even if chunk JSON already exists for a source.",
+    )
+    parser.add_argument(
+        "--target-words",
+        type=int,
+        default=DEFAULT_TARGET_WORDS,
+        help=f"Target words per chunk (default: {DEFAULT_TARGET_WORDS}).",
+    )
+    parser.add_argument(
+        "--max-words",
+        type=int,
+        default=DEFAULT_MAX_WORDS,
+        help=f"Maximum words per chunk (default: {DEFAULT_MAX_WORDS}).",
+    )
+    parser.add_argument(
+        "--min-words",
+        type=int,
+        default=DEFAULT_MIN_WORDS,
+        help=f"Minimum words before merging small adjacent sections (default: {DEFAULT_MIN_WORDS}).",
+    )
+    parser.add_argument(
+        "--overlap-words",
+        type=int,
+        default=DEFAULT_OVERLAP_WORDS,
+        help=f"Word overlap between consecutive chunks in large sections (default: {DEFAULT_OVERLAP_WORDS}).",
     )
     parser.add_argument(
         "--limit",
@@ -257,6 +339,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     sync_mode = "smoke" if args.sync_smoke else ("all" if args.sync_all else None)
+    chunk_config = ChunkConfig(
+        target_words=args.target_words,
+        max_words=args.max_words,
+        min_words=args.min_words,
+        overlap_words=args.overlap_words,
+    )
     run_ingestion_batch(
         limit=args.limit,
         timeout=args.timeout,
@@ -266,6 +354,8 @@ def main(argv: list[str] | None = None) -> None:
         stage=args.stage,
         source_id=args.source_id,
         force_extract=args.force_extract,
+        force_chunk=args.force_chunk,
+        chunk_config=chunk_config,
     )
 
 

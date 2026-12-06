@@ -77,7 +77,15 @@ BOILERPLATE_CLASS_HINTS = {
     "breadcrumb",
     "cookie-banner",
     "related",
+    "ad",
+    "ads",
+    "advertisement",
+    "advert",
+    "banner-ad",
+    "sponsored",
+    "promo",
 }
+BOILERPLATE_IDS = {"ad", "ads", "advertisement", "sidebar", "footer", "nav"}
 
 
 class ExtractionError(Exception):
@@ -107,6 +115,7 @@ class ExtractionResult:
         """Serialize extraction metadata using consistent agent metadata keys."""
         return {
             "source_id": self.source_id,
+            "title": self.original_title,
             "original_title": self.original_title,
             "original_url_or_path": self.original_url_or_path,
             "source_type": self.source_type,
@@ -265,7 +274,7 @@ def _normalize_prose_whitespace(text: str) -> str:
 
 
 def _should_strip_tag(tag: Tag) -> bool:
-    """Return True if an HTML tag is boilerplate/navigation that should be removed."""
+    """Return True if an HTML tag is boilerplate/navigation/ad that should be removed."""
     if getattr(tag, "attrs", None) is None:
         return False
     name = (tag.name or "").lower()
@@ -274,10 +283,12 @@ def _should_strip_tag(tag: Tag) -> bool:
     role = str(tag.get("role") or "").strip().lower()
     if role in BOILERPLATE_ROLES:
         return True
+    tag_id = str(tag.get("id") or "").strip().lower()
+    if tag_id in BOILERPLATE_IDS:
+        return True
     raw_classes = tag.get("class")
     if isinstance(raw_classes, list):
-        # pyrefly: ignore[unnecessary-type-conversion]
-        classes = {str(c).strip().lower() for c in raw_classes}
+        classes = {c.strip().lower() for c in raw_classes if isinstance(c, str)}
         if classes & BOILERPLATE_CLASS_HINTS:
             return True
     return False
@@ -344,7 +355,11 @@ def _format_html_blocks(root: Tag) -> list[str]:
         ]
         blocks = [line for line in fallback_lines if line]
 
-    return blocks
+    deduped_blocks: list[str] = []
+    for block in blocks:
+        if not deduped_blocks or deduped_blocks[-1] != block:
+            deduped_blocks.append(block)
+    return deduped_blocks
 
 
 def extract_html_content(raw_html: str) -> tuple[str | None, str]:

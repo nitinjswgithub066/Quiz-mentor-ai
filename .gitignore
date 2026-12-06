@@ -23,6 +23,8 @@ apps/ai-models/agent/storage/raw/*
 !apps/ai-models/agent/storage/raw/.gitkeep
 apps/ai-models/agent/storage/extracted/*
 !apps/ai-models/agent/storage/extracted/.gitkeep
+apps/ai-models/agent/storage/chunks/*
+!apps/ai-models/agent/storage/chunks/.gitkeep
 
 # Node / Frontend / Backend
 node_modules

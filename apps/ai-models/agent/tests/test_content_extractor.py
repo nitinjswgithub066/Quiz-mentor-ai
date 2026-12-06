@@ -10,7 +10,9 @@ from unittest.mock import patch
 
 from pypdf import PdfWriter
 
-from agent import extractor, run_ingestion
+# pyrefly: ignore[missing-module-attribute]
+from agent import content_extractor as extractor
+from agent import run_ingestion
 
 
 def _build_minimal_pdf(path: Path, pages_text: list[str], title: str | None = None) -> None:
@@ -155,7 +157,9 @@ class ExtractorTests(unittest.TestCase):
             <aside class="sidebar"><nav><a href="/ref">Sidebar Links</a></nav></aside>
             <main>
                 <aside class="sidebar"><nav><a href="/ref">Sidebar Links</a></nav></aside>
+                <div class="advertisement">Buy Now! Ad Banner</div>
                 <h1>Understanding Python Lists</h1>
+                <p>Lists are mutable ordered sequences in Python.</p>
                 <p>Lists are mutable ordered sequences in Python.</p>
                 <ul>
                     <li>Append items using append()</li>
@@ -206,12 +210,16 @@ class ExtractorTests(unittest.TestCase):
             self.assertIn("# Understanding Python Lists", saved_text)
             self.assertIn("Lists are mutable ordered sequences in Python.", saved_text)
             self.assertIn("nums.append(4)", saved_text)
+            self.assertEqual(saved_text.count("Lists are mutable ordered sequences in Python."), 1)
             self.assertNotIn("secret tracker", saved_text)
             self.assertNotIn("Sidebar Links", saved_text)
+            self.assertNotIn("Buy Now! Ad Banner", saved_text)
             self.assertNotIn("Copyright 2026", saved_text)
+            self.assertTrue(raw_file.exists())
 
             meta = json.loads(Path(res.meta_path or "").read_text(encoding="utf-8"))
             self.assertEqual(meta["source_id"], 1)
+            self.assertEqual(meta["title"], "Python Lists")
             self.assertEqual(meta["extraction_status"], "success")
             self.assertEqual(meta["character_count"], len(saved_text))
 
@@ -439,6 +447,16 @@ class ExtractorTests(unittest.TestCase):
                 extracted_dir=ext_dir,
             )
             self.assertEqual(res_pdf.extraction_status, "failed")
+
+            # Empty TXT file fails cleanly
+            empty_txt = raw_dir / "source_11.txt"
+            empty_txt.write_text("", encoding="utf-8")
+            res_empty = extractor.extract_source(
+                {"id": 11, "title": "Empty File", "url_or_path": "empty.txt", "source_type": "note"},
+                raw_dir=raw_dir,
+                extracted_dir=ext_dir,
+            )
+            self.assertEqual(res_empty.extraction_status, "failed")
 
             # Encoding error in TXT
             bad_txt = raw_dir / "source_10.txt"
