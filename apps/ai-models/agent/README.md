@@ -1,6 +1,6 @@
 # AI Agent (`apps/ai-models/agent`)
 
-Source registry and Milestone 2 raw HTML source fetcher backed by Neon PostgreSQL.
+Source registry, Milestone 2 raw HTML source fetcher, and Milestone 3 content extractor backed by Neon PostgreSQL.
 
 ## Structure
 
@@ -15,10 +15,13 @@ apps/ai-models/
 │   │   ├── connection.py
 │   │   └── schema.sql
 │   ├── storage/
-│   │   └── raw/
+│   │   ├── raw/
+│   │   └── extracted/
 │   ├── tests/
 │   │   ├── __init__.py
+│   │   ├── test_extractor.py
 │   │   └── test_source_fetcher.py
+│   ├── extractor.py
 │   ├── source_registry.py
 │   ├── source_fetcher.py
 │   ├── run_ingestion.py
@@ -35,9 +38,15 @@ apps/ai-models/
 # 1. Test Neon connectivity
 .venv/Scripts/python.exe -m agent.database.connection
 
-# 2. Run Milestone 2 source fetcher on pending Neon sources
+# 2. Run full ingestion (fetch pending + extract fetched sources)
 .venv/Scripts/python.exe -m agent.run_ingestion
 
-# 3. Run unit tests (mocked HTTP & DB)
+# 3. Process already-fetched sources without re-downloading
+.venv/Scripts/python.exe -m agent.run_ingestion --stage extract
+
+# 4. Extract a specific already-fetched source ID
+.venv/Scripts/python.exe -m agent.run_ingestion --stage extract --source-id 1 --force-extract
+
+# 5. Run all unit tests
 .venv/Scripts/python.exe -m unittest discover -s agent/tests -v
 ```

@@ -8,11 +8,49 @@ on:
   push:
     branches:
       - main
+      - development/**
+      - features/ai-models
   workflow_dispatch:
 
 jobs:
-  ai-engine-check:
-    name: AI Engine Stdlib Verification
+  agent-check:
+    name: Agent CI (Compile & Unit Tests)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: apps/ai-models/requirements.txt
+
+      - name: Install Agent dependencies
+        working-directory: apps/ai-models
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Compile-check Agent modules
+        working-directory: apps/ai-models
+        run: python -m compileall -q agent
+
+      - name: Run Agent unit tests
+        working-directory: apps/ai-models
+        run: python -m unittest discover -s agent/tests -v
+
+      # Add LLM checks here once apps/ai-models/llm is implemented:
+      # - name: Compile-check & test LLM modules
+      #   working-directory: apps/ai-models
+      #   run: |
+      #     python -m compileall -q llm
+      #     python -m unittest discover -s llm/tests -v
+
+  quiz-engine-reference-regression:
+    name: Reference Quiz Engine Regression
     runs-on: ubuntu-latest
 
     steps:
@@ -24,11 +62,11 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Compile-check AI engine modules
+      - name: Compile-check reference quiz engine
         working-directory: apps/ai-models/quiz-engine_reference
         run: python -m compileall -q app trial_run.py quiz_cli.py m_trial_run.py m_quiz_cli.py
 
-      - name: Run adaptive memory trials
+      - name: Run adaptive memory regression trials
         working-directory: apps/ai-models/quiz-engine_reference
         run: |
           python trial_run.py

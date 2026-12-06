@@ -21,6 +21,8 @@ apps/ai-models/**/data/*.db
 apps/ai-models/**/data/*.db-journal
 apps/ai-models/agent/storage/raw/*
 !apps/ai-models/agent/storage/raw/.gitkeep
+apps/ai-models/agent/storage/extracted/*
+!apps/ai-models/agent/storage/extracted/.gitkeep
 
 # Node / Frontend / Backend
 node_modules

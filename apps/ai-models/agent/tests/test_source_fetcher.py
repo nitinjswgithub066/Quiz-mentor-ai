@@ -505,8 +505,8 @@ class SourceFetcherTests(unittest.TestCase):
                     return_value=_FakeResponse(status_code=200, body=b"<html><body>Hi</body></html>"),
                 ),
             ):
-                first = run_ingestion.run_ingestion_batch(sync_mode="smoke")
-                second = run_ingestion.run_ingestion_batch(sync_mode="smoke")
+                first = run_ingestion.run_ingestion_batch(sync_mode="smoke", stage="fetch")
+                second = run_ingestion.run_ingestion_batch(sync_mode="smoke", stage="fetch")
 
         self.assertEqual(first["claimed"], 3)
         self.assertEqual(first["succeeded"], 3)
