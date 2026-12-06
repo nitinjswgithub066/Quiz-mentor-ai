@@ -45,18 +45,25 @@ confirmed working (see "What's been tested" below).
 
 ## Folder structure (current)
 ```text
-ai-models/
+apps/ai-models/quiz-engine/
 ├── app/
 │   ├── core/
-│   │   └── memory_store.py       # adaptive decision + memory-update logic
+│   │   ├── memory_store.py       # adaptive decision + memory-update logic (v0)
+│   │   ├── m_memory_store.py     # continuous skill_score adaptive logic
+│   │   └── m_assessment.py       # initial assessment scoring
 │   ├── data/
 │   │   └── question_bank.py      # hardcoded MCQ bank (stand-in for AI-generated questions)
 │   └── db/
-│       └── database.py            # SQLite schema + connection (stdlib only, no ORM yet)
+│       ├── database.py           # SQLite schema + connection (v0)
+│       └── m_database.py         # SQLite schema + connection (skill_score)
 ├── data/
 │   └── quiz_engine.db            # generated locally at runtime (not committed)
+├── ml/
+│   └── ML_Model_README.md        # correctness predictor roadmap
 ├── quiz_cli.py                   # trial 2: real questions, real typed answers
 ├── trial_run.py                  # trial 1: simulated user, simulated answers
+├── m_quiz_cli.py                 # trial 4: mini-assessment + adaptive quiz CLI
+├── m_trial_run.py                # trial 3: simulated assessment + adaptive trial
 └── Development_README.md         # this file
 ```
 
@@ -81,9 +88,11 @@ tested before adding FastAPI, an LLM SDK, or a vector store on top.
 ## How to run the current trials
 
 ```bash
-cd ai-model
+cd apps/ai-models/quiz-engine
 python3 trial_run.py     # simulated trial, no input needed
 python3 quiz_cli.py      # interactive, answer A/B/C/D as prompted
+python3 m_trial_run.py   # simulated assessment + skill_score trial
+python3 m_quiz_cli.py    # interactive mini-assessment + adaptive quiz
 ```
 
 ## What's NOT built yet (don't assume it exists)

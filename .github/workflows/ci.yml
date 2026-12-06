@@ -1,0 +1,35 @@
+name: Quiz Mentor CI
+
+on:
+  pull_request:
+    branches:
+      - main
+      - development/**
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  ai-engine-check:
+    name: AI Engine Stdlib Verification
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile-check AI engine modules
+        working-directory: apps/ai-models/quiz-engine_reference
+        run: python -m compileall -q app trial_run.py quiz_cli.py m_trial_run.py m_quiz_cli.py
+
+      - name: Run adaptive memory trials
+        working-directory: apps/ai-models/quiz-engine_reference
+        run: |
+          python trial_run.py
+          python m_trial_run.py

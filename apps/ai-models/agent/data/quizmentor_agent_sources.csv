@@ -1,0 +1,17 @@
+﻿title,url_or_path,source_type,language,status,added_at
+Python Documentation,https://docs.python.org/3/,link,Python,pending,2026-12-03T22:59:00+05:30
+The Python Tutorial,https://docs.python.org/3/tutorial/,link,Python,pending,2026-12-03T22:59:00+05:30
+Python Packaging User Guide,https://packaging.python.org/en/latest/,link,Python,pending,2026-12-03T22:59:00+05:30
+JavaScript Guide (MDN),https://developer.mozilla.org/en-US/docs/Web/JavaScript/Guide,link,JavaScript,pending,2026-12-03T22:59:00+05:30
+JavaScript Reference (MDN),https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference,link,JavaScript,pending,2026-12-03T22:59:00+05:30
+Java Learning Tutorials (Dev.java),https://dev.java/learn/,link,Java,pending,2026-12-03T22:59:00+05:30
+GNU C Language Manual,https://www.gnu.org/software/c-intro-and-ref/manual/c-intro-and-ref.html,link,C,pending,2026-12-03T22:59:00+05:30
+C Language Reference (cppreference),https://en.cppreference.com/c,link,C,pending,2026-12-03T22:59:00+05:30
+C++ Language Reference (cppreference),https://en.cppreference.com/w/cpp/language,link,C++,pending,2026-12-03T22:59:00+05:30
+HTML Guides (MDN),https://developer.mozilla.org/en-US/docs/Web/HTML/Guides,link,HTML,pending,2026-12-03T22:59:00+05:30
+CSS Tutorials (MDN),https://developer.mozilla.org/en-US/docs/Web/CSS/Tutorials,link,CSS,pending,2026-12-03T22:59:00+05:30
+TypeScript Handbook,https://www.typescriptlang.org/docs/handbook/intro.html,link,TypeScript,pending,2026-12-03T22:59:00+05:30
+Node.js Learn Documentation,https://nodejs.org/learn,link,JavaScript,pending,2026-12-03T22:59:00+05:30
+SQLite SQL Language Expressions,https://www.sqlite.org/lang_expr.html,link,SQL,pending,2026-12-03T22:59:00+05:30
+PostgreSQL Tutorial,https://www.postgresql.org/docs/current/tutorial.html,link,SQL,pending,2026-12-03T22:59:00+05:30
+FastAPI Tutorial,https://fastapi.tiangolo.com/tutorial/,link,Python,pending,2026-12-03T22:59:00+05:30
