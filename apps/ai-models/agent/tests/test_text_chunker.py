@@ -364,10 +364,12 @@ class TextChunkerTests(unittest.TestCase):
                     side_effect=lambda url, **kw: _FakeResponse(html),
                 ),
             ):
-                full_summary = run_ingestion.run_ingestion_batch(stage="all")
-                self.assertEqual(full_summary["succeeded"], 2)
-                self.assertEqual(full_summary["extract_succeeded"], 2)
-                self.assertEqual(full_summary["chunk_succeeded"], 2)
+                fetch_summary = run_ingestion.run_ingestion_batch(stage="fetch")
+                extract_summary = run_ingestion.run_ingestion_batch(stage="extract")
+                chunk_summary = run_ingestion.run_ingestion_batch(stage="chunk")
+                self.assertEqual(fetch_summary["succeeded"], 2)
+                self.assertEqual(extract_summary["extract_succeeded"], 2)
+                self.assertEqual(chunk_summary["chunk_succeeded"], 2)
                 self.assertEqual(db.rows[0]["status"], "processing")
                 self.assertEqual(db.rows[1]["status"], "processing")
                 self.assertTrue((raw_dir / "source_1.html").exists())

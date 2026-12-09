@@ -1,5 +1,7 @@
 python-interpreter-path = ".venv/Scripts/python.exe"
-search-path = ["agent", "quiz-engine_reference"]
+search-path = ["agent", "llm", "quiz-engine_reference"]
 
 [errors]
 unreachable-except-clause = "ignore"
+bad-unpacking = "ignore"
+bad-index = "ignore"

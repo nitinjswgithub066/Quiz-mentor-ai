@@ -1,4 +1,4 @@
-"""Milestone 2, 3 & 4 ingestion runner: fetch raw sources, extract text, and chunk."""
+"""Milestone 2-6 ingestion runner: fetch, extract, chunk, summarize, and store in Neon."""
 
 from __future__ import annotations
 
@@ -12,6 +12,8 @@ import requests
 if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import agent.content_extractor as _content_extractor_mod
+import agent.text_chunker as _text_chunker_mod
 from agent.content_extractor import (
     ExtractionResult,
     extract_source,
@@ -19,6 +21,11 @@ from agent.content_extractor import (
     is_already_extracted,
 )
 from agent.database.connection import get_connection, init_schema, load_env
+from agent.database.content_store import (
+    StoreSourceResult,
+    fetch_storable_sources,
+    store_source,
+)
 from agent.source_fetcher import (
     DEFAULT_MAX_BYTES,
     DEFAULT_MAX_RETRIES,
@@ -28,6 +35,11 @@ from agent.source_fetcher import (
     process_source,
 )
 from agent.source_registry import list_sources, load_sources_from_csv, register_sources
+from agent.summarizer import (
+    SourceSummaryResult,
+    is_already_summarized,
+    summarize_source,
+)
 from agent.text_chunker import (
     DEFAULT_MAX_WORDS,
     DEFAULT_MIN_WORDS,
@@ -38,6 +50,7 @@ from agent.text_chunker import (
     chunk_source,
     is_already_chunked,
 )
+from llm.config import LLMConfig, load_llm_config
 
 MILESTONE_1_TITLES = [
     "Python Documentation",
@@ -57,6 +70,84 @@ def configure_logging() -> logging.Logger:
     return logging.getLogger("quizmentor.ingestion")
 
 
+def _load_local_source_candidates(
+    stage: str,
+    *,
+    source_id: int | None,
+    limit: int,
+) -> list[dict]:
+    """Build synthetic source records solely from local agent/storage/ artifacts (zero Neon access)."""
+    import json
+    import re
+
+    records_by_id: dict[int, dict] = {}
+
+    if stage == "extract":
+        raw_dir = _content_extractor_mod.RAW_STORAGE_DIR
+        pattern = re.compile(r"^source_(\d+)\.meta\.json$")
+        if raw_dir.exists():
+            for meta_path in sorted(raw_dir.glob("source_*.meta.json")):
+                m = pattern.match(meta_path.name)
+                if not m:
+                    continue
+                sid = int(m.group(1))
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                records_by_id[sid] = {
+                    "id": sid,
+                    "title": meta.get("title") or f"Source {sid}",
+                    "url_or_path": meta.get("original_url") or meta.get("final_url") or "",
+                    "source_type": meta.get("source_type") or "link",
+                    "language": meta.get("language"),
+                    "status": "processing",
+                }
+    elif stage == "chunk":
+        ext_dir = _content_extractor_mod.EXTRACTED_STORAGE_DIR
+        pattern = re.compile(r"^source_(\d+)\.meta\.json$")
+        if ext_dir.exists():
+            for meta_path in sorted(ext_dir.glob("source_*.meta.json")):
+                m = pattern.match(meta_path.name)
+                if not m:
+                    continue
+                sid = int(m.group(1))
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                records_by_id[sid] = {
+                    "id": sid,
+                    "title": meta.get("title") or f"Source {sid}",
+                    "url_or_path": meta.get("original_url_or_path") or "",
+                    "source_type": meta.get("source_type") or "link",
+                    "language": meta.get("language"),
+                    "status": "processing",
+                }
+    elif stage == "summarize":
+        chunks_dir = _text_chunker_mod.CHUNKS_STORAGE_DIR
+        pattern = re.compile(r"^source_(\d+)\.chunks\.json$")
+        if chunks_dir.exists():
+            for chunks_path in sorted(chunks_dir.glob("source_*.chunks.json")):
+                m = pattern.match(chunks_path.name)
+                if not m:
+                    continue
+                sid = int(m.group(1))
+                payload = json.loads(chunks_path.read_text(encoding="utf-8"))
+                src_meta = dict(payload.get("source") or {})
+                records_by_id[sid] = {
+                    "id": sid,
+                    "title": src_meta.get("title") or f"Source {sid}",
+                    "url_or_path": src_meta.get("original_url_or_path") or "",
+                    "source_type": src_meta.get("source_type") or "link",
+                    "language": src_meta.get("language"),
+                    "status": "processing",
+                }
+
+    if source_id is not None:
+        if source_id not in records_by_id:
+            raise RuntimeError(
+                f"Local artifacts for stage '{stage}' and source ID {source_id} were not found."
+            )
+        return [records_by_id[source_id]]
+
+    return [records_by_id[sid] for sid in sorted(records_by_id)[:limit]]
+
+
 def run_ingestion_batch(
     *,
     limit: int = 10,
@@ -66,29 +157,52 @@ def run_ingestion_batch(
     sync_mode: str | None = None,
     stage: str = "all",
     source_id: int | None = None,
+    local_only: bool = False,
     force_extract: bool = False,
     force_chunk: bool = False,
+    force_summarize: bool = False,
+    force_store: bool = False,
     chunk_config: ChunkConfig | None = None,
+    llm_config: LLMConfig | None = None,
+    target_language: str | None = None,
 ) -> dict:
-    """Run Milestone 2 (fetch), Milestone 3 (extract), and/or Milestone 4 (chunk) against Neon."""
+    """Run fetch, extract, chunk, summarize, and/or store stages against Neon (or local-only disk)."""
     log = configure_logging()
     effective_chunk_config = chunk_config or ChunkConfig()
+
+    if local_only:
+        if stage not in {"extract", "chunk", "summarize"}:
+            raise ValueError(
+                "--local-only is only supported with --stage extract, chunk, or summarize "
+                "(not fetch, store, or all)."
+            )
+        if sync_mode is not None:
+            raise ValueError("--sync-smoke and --sync-all cannot be used with --local-only.")
 
     print("=" * 48)
     print("       QUIZMENTOR AI - SOURCE INGESTION")
     print("=" * 48)
     print()
 
-    load_env()
-    log.info("Starting QuizMentor AI ingestion batch (stage=%s, limit=%d).", stage, limit)
-    log.info("Connecting to Neon PostgreSQL...")
+    if not local_only:
+        load_env()
+    log.info(
+        "Starting QuizMentor AI ingestion batch (stage=%s, limit=%d, local_only=%s).",
+        stage,
+        limit,
+        local_only,
+    )
 
     fetch_results: list[ProcessResult] = []
     extract_results: list[ExtractionResult] = []
     chunk_results: list[ChunkSourceResult] = []
+    summarize_results: list[SourceSummaryResult] = []
+    store_results: list[StoreSourceResult] = []
     claimed_sources: list[dict] = []
     skipped_already_extracted = 0
     skipped_already_chunked = 0
+    skipped_already_summarized = 0
+    skipped_already_stored = 0
     all_rows: list[dict] = []
 
     def _select_processing_candidates(conn) -> list[dict]:
@@ -100,18 +214,26 @@ def run_ingestion_batch(
             return matched
         return fetch_extractable_sources(conn, limit=limit)
 
-    with get_connection() as conn:
-        init_schema(conn)
-        print("[SUCCESS] Database connection established.\n")
+    def _run_stages(conn) -> None:
+        nonlocal claimed_sources
+        nonlocal skipped_already_extracted, skipped_already_chunked
+        nonlocal skipped_already_summarized, skipped_already_stored
+        nonlocal all_rows
 
-        if sync_mode == "smoke":
-            selected = load_sources_from_csv(only_titles=MILESTONE_1_TITLES)
-            inserted, skipped = register_sources(conn, selected)
-            log.info("CSV smoke-test sync complete: inserted=%d, skipped=%d", inserted, skipped)
-        elif sync_mode == "all":
-            selected = load_sources_from_csv()
-            inserted, skipped = register_sources(conn, selected)
-            log.info("CSV full sync complete: inserted=%d, skipped=%d", inserted, skipped)
+        def _select_candidates() -> list[dict]:
+            if conn is None:
+                return _load_local_source_candidates(stage, source_id=source_id, limit=limit)
+            return _select_processing_candidates(conn)
+
+        if conn is not None:
+            if sync_mode == "smoke":
+                selected = load_sources_from_csv(only_titles=MILESTONE_1_TITLES)
+                inserted, skipped = register_sources(conn, selected)
+                log.info("CSV smoke-test sync complete: inserted=%d, skipped=%d", inserted, skipped)
+            elif sync_mode == "all":
+                selected = load_sources_from_csv()
+                inserted, skipped = register_sources(conn, selected)
+                log.info("CSV full sync complete: inserted=%d, skipped=%d", inserted, skipped)
 
         if stage in {"fetch", "all"}:
             log.info("Retrieving pending sources (limit=%d)...", limit)
@@ -141,7 +263,7 @@ def run_ingestion_batch(
                     print()
 
         if stage in {"extract", "all"}:
-            extract_candidates = _select_processing_candidates(conn)
+            extract_candidates = _select_candidates()
             log.info("Found %d processing source(s) to check for extraction.", len(extract_candidates))
             print()
 
@@ -164,7 +286,7 @@ def run_ingestion_batch(
                 print()
 
         if stage in {"chunk", "all"}:
-            chunk_candidates = _select_processing_candidates(conn)
+            chunk_candidates = _select_candidates()
             log.info("Found %d processing source(s) to check for chunking.", len(chunk_candidates))
             print()
 
@@ -186,7 +308,78 @@ def run_ingestion_batch(
                     print(f"[ERROR] Failed chunk ID {chk_result.source_id}: {chk_result.error_message}")
                 print()
 
-        all_rows = list_sources(conn)
+        if stage in {"summarize", "all"}:
+            summarize_candidates = _select_candidates()
+            log.info("Found %d processing source(s) to check for summarization.", len(summarize_candidates))
+            print()
+
+            effective_llm_config = llm_config or load_llm_config()
+            for source in summarize_candidates:
+                sid = int(source["id"])
+                if not force_summarize and is_already_summarized(sid):
+                    skipped_already_summarized += 1
+                    log.info("Skipping source ID %s (%s): already summarized.", sid, source["title"])
+                    continue
+
+                sum_result = summarize_source(
+                    source,
+                    conn=conn,
+                    llm_config=effective_llm_config,
+                    target_language=target_language,
+                    force_summarize=force_summarize,
+                )
+                summarize_results.append(sum_result)
+                if sum_result.summary_status == "success" and sum_result.summaries_file_path:
+                    print(
+                        f"[SUCCESS] Summaries saved: {Path(sum_result.summaries_file_path).name} "
+                        f"({sum_result.succeeded_chunks}/{sum_result.total_chunks} chunks)"
+                    )
+                else:
+                    print(f"[ERROR] Failed summarize ID {sum_result.source_id}: {sum_result.error_message}")
+                print()
+
+        if stage in {"store", "all"}:
+            if source_id is not None:
+                store_candidates = _select_processing_candidates(conn)
+            else:
+                store_candidates = fetch_storable_sources(
+                    conn,
+                    limit=limit,
+                    include_processed=force_store,
+                )
+            log.info("Found %d source(s) to check for database storage.", len(store_candidates))
+            print()
+
+            for source in store_candidates:
+                st_result = store_source(conn, source, force_store=force_store)
+                if st_result.skipped:
+                    skipped_already_stored += 1
+                    log.info("Skipping source ID %s (%s): already stored.", st_result.source_id, st_result.title)
+                    continue
+                store_results.append(st_result)
+                if st_result.store_status == "success":
+                    print(
+                        f"[SUCCESS] Stored source ID {st_result.source_id}: "
+                        f"chunks(+{st_result.chunks_inserted}/~{st_result.chunks_updated}), "
+                        f"summaries(+{st_result.summaries_inserted}/~{st_result.summaries_updated})"
+                    )
+                else:
+                    print(f"[ERROR] Failed store ID {st_result.source_id}: {st_result.error_message}")
+                print()
+
+        if conn is not None:
+            all_rows = list_sources(conn)
+
+    if local_only:
+        log.info("Local-only mode active: skipping Neon PostgreSQL connection (zero DB reads/writes).")
+        print("[LOCAL-ONLY] Skipping Neon connection; no database reads or writes will occur.\n")
+        _run_stages(None)
+    else:
+        log.info("Connecting to Neon PostgreSQL...")
+        with get_connection() as conn:
+            init_schema(conn)
+            print("[SUCCESS] Database connection established.\n")
+            _run_stages(conn)
 
     fetch_succeeded = sum(1 for r in fetch_results if r.status == "processing")
     fetch_failed = sum(1 for r in fetch_results if r.status == "failed")
@@ -194,10 +387,14 @@ def run_ingestion_batch(
     extract_failed = sum(1 for r in extract_results if r.extraction_status == "failed")
     chunk_succeeded = sum(1 for r in chunk_results if r.chunk_status == "success")
     chunk_failed = sum(1 for r in chunk_results if r.chunk_status == "failed")
+    summarize_succeeded = sum(1 for r in summarize_results if r.summary_status == "success")
+    summarize_failed = sum(1 for r in summarize_results if r.summary_status != "success")
+    store_succeeded = sum(1 for r in store_results if r.store_status == "success")
+    store_failed = sum(1 for r in store_results if r.store_status == "failed")
 
     log.info(
         "Ingestion batch completed: fetched=%d/%d, extracted=%d/%d (skipped=%d), "
-        "chunked=%d/%d (skipped=%d)",
+        "chunked=%d/%d (skipped=%d), summarized=%d/%d (skipped=%d), stored=%d/%d (skipped=%d)",
         fetch_succeeded,
         len(claimed_sources),
         extract_succeeded,
@@ -206,6 +403,12 @@ def run_ingestion_batch(
         chunk_succeeded,
         len(chunk_results),
         skipped_already_chunked,
+        summarize_succeeded,
+        len(summarize_results),
+        skipped_already_summarized,
+        store_succeeded,
+        len(store_results),
+        skipped_already_stored,
     )
 
     print("=" * 48)
@@ -221,10 +424,19 @@ def run_ingestion_batch(
     print(f"Chunking attempted: {len(chunk_results)} (skipped existing: {skipped_already_chunked})")
     print(f"Successfully chunked: {chunk_succeeded}")
     print(f"Chunking failed: {chunk_failed}")
+    print(f"Summarization attempted: {len(summarize_results)} (skipped existing: {skipped_already_summarized})")
+    print(f"Successfully summarized: {summarize_succeeded}")
+    print(f"Summarization failed: {summarize_failed}")
+    print(f"Storage attempted: {len(store_results)} (skipped existing: {skipped_already_stored})")
+    print(f"Successfully stored: {store_succeeded}")
+    print(f"Storage failed: {store_failed}")
     print()
-    print("Database status:")
-    for row in all_rows:
-        print(f"Source {row['id']} ({row['title']}): {row['status']}")
+    if local_only:
+        print("Database status: Local-only mode (Neon PostgreSQL untouched).")
+    else:
+        print("Database status:")
+        for row in all_rows:
+            print(f"Source {row['id']} ({row['title']}): {row['status']}")
     print()
     print("=" * 48)
 
@@ -243,26 +455,41 @@ def run_ingestion_batch(
         "chunk_failed": chunk_failed,
         "chunk_skipped": skipped_already_chunked,
         "chunk_results": chunk_results,
+        "summarize_attempted": len(summarize_results),
+        "summarize_succeeded": summarize_succeeded,
+        "summarize_failed": summarize_failed,
+        "summarize_skipped": skipped_already_summarized,
+        "summarize_results": summarize_results,
+        "store_attempted": len(store_results),
+        "store_succeeded": store_succeeded,
+        "store_failed": store_failed,
+        "store_skipped": skipped_already_stored,
+        "store_results": store_results,
         "all_rows": all_rows,
     }
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse CLI arguments for Milestone 2, 3 & 4 ingestion."""
+    """Parse CLI arguments for Milestone 2-6 ingestion."""
     parser = argparse.ArgumentParser(
-        description="QuizMentor AI — Source Fetcher, Content Extractor & Text Chunker",
+        description="QuizMentor AI — Fetcher, Extractor, Chunker, Summarizer & DB Store",
     )
     parser.add_argument(
         "--stage",
-        choices=("all", "fetch", "extract", "chunk"),
+        choices=("all", "fetch", "extract", "chunk", "summarize", "store"),
         default="all",
-        help="Pipeline stage(s) to run: 'fetch', 'extract', 'chunk', or 'all' (default: all).",
+        help="Pipeline stage(s) to run: 'fetch', 'extract', 'chunk', 'summarize', 'store', or 'all' (default: all).",
     )
     parser.add_argument(
         "--source-id",
         type=int,
         default=None,
-        help="Optional specific source ID to process (used with --stage extract or chunk).",
+        help="Optional specific source ID to process (used with extract/chunk/summarize/store).",
+    )
+    parser.add_argument(
+        "--local-only",
+        action="store_true",
+        help="Run extract/chunk/summarize strictly from local storage files with zero Neon DB access.",
     )
     parser.add_argument(
         "--force-extract",
@@ -273,6 +500,40 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--force-chunk",
         action="store_true",
         help="Re-chunk even if chunk JSON already exists for a source.",
+    )
+    parser.add_argument(
+        "--force-summarize",
+        action="store_true",
+        help="Re-summarize all chunks even if summary JSON already exists.",
+    )
+    parser.add_argument(
+        "--force-store",
+        action="store_true",
+        help="Re-upsert chunks and summaries into Neon even if already marked processed.",
+    )
+    parser.add_argument(
+        "--llm-provider",
+        type=str,
+        default=None,
+        help="Override LLM_PROVIDER for summarization ('gemini' or 'ollama').",
+    )
+    parser.add_argument(
+        "--llm-model",
+        type=str,
+        default=None,
+        help="Override configured LLM model (GEMINI_MODEL or OLLAMA_MODEL) for summarization.",
+    )
+    parser.add_argument(
+        "--llm-timeout",
+        type=float,
+        default=None,
+        help="Override LLM_TIMEOUT_SECONDS for summarization.",
+    )
+    parser.add_argument(
+        "--summary-language",
+        type=str,
+        default=None,
+        help="Override natural output language for summaries (default: source language or English).",
     )
     parser.add_argument(
         "--target-words",
@@ -345,6 +606,11 @@ def main(argv: list[str] | None = None) -> None:
         min_words=args.min_words,
         overlap_words=args.overlap_words,
     )
+    llm_cfg = load_llm_config(
+        provider=args.llm_provider,
+        model=args.llm_model,
+        timeout_seconds=args.llm_timeout,
+    )
     run_ingestion_batch(
         limit=args.limit,
         timeout=args.timeout,
@@ -353,9 +619,14 @@ def main(argv: list[str] | None = None) -> None:
         sync_mode=sync_mode,
         stage=args.stage,
         source_id=args.source_id,
+        local_only=args.local_only,
         force_extract=args.force_extract,
         force_chunk=args.force_chunk,
+        force_summarize=args.force_summarize,
+        force_store=args.force_store,
         chunk_config=chunk_config,
+        llm_config=llm_cfg,
+        target_language=args.summary_language,
     )
 
 

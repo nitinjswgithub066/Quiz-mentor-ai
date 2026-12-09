@@ -1,6 +1,12 @@
 # AI Agent (`apps/ai-models/agent`)
 
-Source registry (Milestone 1), raw HTML source fetcher (Milestone 2), content extractor (Milestone 3), and text chunker (Milestone 4) backed by Neon PostgreSQL.
+End-to-end ingestion agent backed by Neon PostgreSQL:
+1. Source Registry (Milestone 1)
+2. Source Fetcher (Milestone 2)
+3. Content Extractor (Milestone 3)
+4. Text Chunker (Milestone 4)
+5. Content Summarizer via `llm/` (Milestone 5)
+6. Database Content Storage in `public.source_chunks` and `public.source_summaries` (Milestone 6)
 
 ## Structure
 
@@ -11,53 +17,47 @@ apps/ai-models/
 │   ├── data/
 │   │   └── quizmentor_agent_sources.csv
 │   ├── database/
+│   │   ├── migrations/
+│   │   │   └── 001_create_chunks_and_summaries.sql
 │   │   ├── __init__.py
 │   │   ├── connection.py
+│   │   ├── content_store.py
+│   │   ├── migrations.py
 │   │   └── schema.sql
 │   ├── storage/
 │   │   ├── raw/
 │   │   ├── extracted/
-│   │   └── chunks/
+│   │   ├── chunks/
+│   │   └── summaries/
 │   ├── tests/
 │   │   ├── __init__.py
 │   │   ├── test_content_extractor.py
+│   │   ├── test_content_store.py
 │   │   ├── test_source_fetcher.py
+│   │   ├── test_summarizer.py
 │   │   └── test_text_chunker.py
 │   ├── content_extractor.py
 │   ├── run_ingestion.py
 │   ├── source_fetcher.py
 │   ├── source_registry.py
+│   ├── summarizer.py
 │   ├── text_chunker.py
 │   └── README.md
-├── .env
-├── .env.example
-├── pyrefly.toml
+├── llm/
 └── requirements.txt
 ```
 
-## Text Chunking Architecture & Defaults
+## Database Tables & Migrations (Milestone 6)
 
-[`text_chunker.py`](file:///./text_chunker.py) splits extracted text from `agent/storage/extracted/` using hierarchical boundaries:
-1. Markdown headings (`#`–`######`) define section context (`section_title`).
-2. Oversized sections split along paragraph boundaries.
-3. Oversized paragraphs split along sentence boundaries (falling back to words only if a single sentence exceeds `max_words`).
-4. Fenced code blocks (` ``` ` / `~~~`) are kept intact whenever `<= max_words`; oversized code blocks fall back to line-based splitting and set `is_code = true`.
-5. Consecutive chunks within large sections retain trailing overlap words (`overlap_words`), and small final sections are preserved rather than discarded.
+Milestone 6 adds two tables in [`001_create_chunks_and_summaries.sql`](file:///./database/migrations/001_create_chunks_and_summaries.sql):
+- `public.source_chunks` — stores chunked text (`chunk_index`, `section_title`, `chunk_text`, `word_count`, `character_count`, `start_offset`, `end_offset`, `is_code`), with `UNIQUE (source_id, chunk_index)` and `ON DELETE CASCADE` to `public.sources(id)`.
+- `public.source_summaries` — stores chunk summaries (`summary`, `key_concepts` `JSONB`, `important_terms` `JSONB`, `output_language`, `llm_provider`, `llm_model`, `summary_status`), with `UNIQUE (chunk_id)` and composite ownership foreign key `(chunk_id, source_id) -> public.source_chunks(id, source_id)`.
 
-Default `ChunkConfig` values:
-- `target_words = 800`
-- `max_words = 1000`
-- `min_words = 100`
-- `overlap_words = 100`
-- Indexing: **0-based** (`chunk_index = 0, 1, ...`)
+Apply migrations explicitly from `apps/ai-models/` (only after reviewing SQL):
 
-### Chunk Storage Format
-
-Saved atomically to `agent/storage/chunks/source_<id>.chunks.json`:
-- `source`: source metadata (`source_id`, `title`, `extracted_title`, `original_url_or_path`, `source_type`, `language`, `extracted_file_path`)
-- `config`: active `ChunkConfig` values and `"indexing": "0-based"`
-- `chunk_count`, `total_words`, `created_at`
-- `chunks`: list of chunk objects containing `source_id`, `chunk_index`, `chunk_text`, `section_title`, `word_count`, `character_count`, `start_offset`, `end_offset`, `is_code`, and `created_at`
+```bash
+.venv/Scripts/python.exe -m agent.database.migrations
+```
 
 ## Running from `apps/ai-models/`
 
@@ -65,21 +65,45 @@ Saved atomically to `agent/storage/chunks/source_<id>.chunks.json`:
 # 1. Test Neon connectivity
 .venv/Scripts/python.exe -m agent.database.connection
 
-# 2. Run full ingestion (FETCH -> EXTRACT -> CHUNK)
+# 2. Local-only summarization (recommended before Neon storage; zero Neon reads/writes)
+.venv/Scripts/python.exe -m agent.run_ingestion --stage summarize --source-id 1 --local-only
+.venv/Scripts/python.exe -m agent.run_ingestion --stage summarize --source-id 2 --local-only
+
+# 3. Store already-chunked & already-summarized sources in Neon (only after explicit approval)
+.venv/Scripts/python.exe -m agent.run_ingestion --stage store
+
+# 3. Re-upsert a specific source ID (even if already processed)
+.venv/Scripts/python.exe -m agent.run_ingestion --stage store --source-id 1 --force-store
+
+# 4. Run full pipeline (FETCH -> EXTRACT -> CHUNK -> SUMMARIZE -> STORE)
 .venv/Scripts/python.exe -m agent.run_ingestion
 
-# 3. Run chunking only on already-extracted sources
-.venv/Scripts/python.exe -m agent.run_ingestion --stage chunk
-
-# 4. Re-chunk a specific source ID with custom chunk sizes
-.venv/Scripts/python.exe -m agent.run_ingestion --stage chunk --source-id 1 --force-chunk --target-words 800 --max-words 1000 --overlap-words 100
-
-# 5. Run all unit tests (Milestones 2, 3, and 4)
+# 5. Run all Agent and LLM unit tests (non-destructive mocked DB/LLM)
 .venv/Scripts/python.exe -m unittest discover -s agent/tests -v
+.venv/Scripts/python.exe -m unittest discover -s llm/tests -v
+```
+
+## Database Validation Queries (Read-Only)
+
+```sql
+SELECT id, title, status, processed_at, error_message
+FROM public.sources
+ORDER BY id;
+
+SELECT source_id, COUNT(*) AS chunk_count
+FROM public.source_chunks
+GROUP BY source_id
+ORDER BY source_id;
+
+SELECT source_id, COUNT(*) AS summary_count,
+       COUNT(*) FILTER (WHERE summary_status = 'success') AS succeeded
+FROM public.source_summaries
+GROUP BY source_id
+ORDER BY source_id;
 ```
 
 ## Known Limitations
 
-- `start_offset` and `end_offset` index into the extracted UTF-8 text file (`source_<id>.txt`), not the raw HTML/PDF.
-- Section boundaries rely on Markdown heading markers (`#`–`######`) produced by `content_extractor.py`; plain TXT files without headings use the document title as `section_title`.
-- Chunks are saved to local JSON only; database storage (`source_content` / embeddings) is deferred to Milestone 6+.
+- Sources are marked `processed` only after both chunks and summaries are stored atomically in `public.source_chunks` and `public.source_summaries`.
+- Existing `processing` sources that do not yet have `source_<id>.summaries.json` (e.g., before Gemini summarization runs) will fail `--stage store` cleanly until summaries exist.
+- Vector embeddings and semantic retrieval are deferred to Milestone 7.

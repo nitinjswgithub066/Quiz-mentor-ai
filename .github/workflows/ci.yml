@@ -42,12 +42,13 @@ jobs:
         working-directory: apps/ai-models
         run: python -m unittest discover -s agent/tests -v
 
-      # Add LLM checks here once apps/ai-models/llm is implemented:
-      # - name: Compile-check & test LLM modules
-      #   working-directory: apps/ai-models
-      #   run: |
-      #     python -m compileall -q llm
-      #     python -m unittest discover -s llm/tests -v
+      - name: Compile-check LLM modules
+        working-directory: apps/ai-models
+        run: python -m compileall -q llm
+
+      - name: Run LLM unit tests
+        working-directory: apps/ai-models
+        run: python -m unittest discover -s llm/tests -v
 
   quiz-engine-reference-regression:
     name: Reference Quiz Engine Regression
