@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import psycopg
@@ -11,18 +12,26 @@ from dotenv import load_dotenv
 AGENT_DIR = Path(__file__).resolve().parents[1]
 AI_MODELS_DIR = AGENT_DIR.parent
 REPO_ROOT = AI_MODELS_DIR.parents[1]
+PACKAGES_DIR = REPO_ROOT / "packages"
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
+
+if str(PACKAGES_DIR) not in sys.path:
+    sys.path.insert(0, str(PACKAGES_DIR))
+
+try:
+    from shared.python.env_loader import load_root_env as _shared_load_root_env
+except ImportError:
+    _shared_load_root_env = None
 
 
 def load_env() -> None:
-    """Load environment variables from ai-models/.env (or fallback .env locations)."""
-    for env_path in (
-        AI_MODELS_DIR / ".env",
-        AGENT_DIR / ".env",
-        REPO_ROOT / ".env",
-    ):
-        if env_path.exists():
-            load_dotenv(dotenv_path=env_path, override=False)
+    """Load environment variables from the shared monorepo root `.env`."""
+    if _shared_load_root_env is not None:
+        _shared_load_root_env(start_path=AI_MODELS_DIR, override=False)
+        return
+    root_env = REPO_ROOT / ".env"
+    if root_env.exists():
+        load_dotenv(dotenv_path=root_env, override=False)
 
 
 def get_database_url() -> str:
@@ -32,7 +41,7 @@ def get_database_url() -> str:
     if not database_url or "your_neon_connection_string" in database_url:
         raise RuntimeError(
             "DATABASE_URL is not configured. Set your Neon PostgreSQL connection "
-            f"string in {AI_MODELS_DIR / '.env'}."
+            f"string in {REPO_ROOT / '.env'}."
         )
     return database_url
 

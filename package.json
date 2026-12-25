@@ -1,0 +1,26 @@
+{
+  "name": "quizmentor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "QuizMentor AI adaptive coding quiz platform monorepo",
+  "workspaces": [
+    "apps/api",
+    "apps/web",
+    "packages/shared"
+  ],
+  "scripts": {
+    "dev:api": "npm --workspace=@quizmentor/api run dev",
+    "dev:web": "npm --workspace=@quizmentor/web run dev",
+    "build:shared": "npm --workspace=@quizmentor/shared run build",
+    "build:api": "npm --workspace=@quizmentor/api run build",
+    "build:web": "npm --workspace=@quizmentor/web run build",
+    "build": "npm run build:shared && npm run build:api && npm run build:web",
+    "start:api": "npm --workspace=@quizmentor/api run start",
+    "start:web": "npm --workspace=@quizmentor/web run start",
+    "typecheck": "npm --workspace=@quizmentor/shared run typecheck && npm --workspace=@quizmentor/api run typecheck && npm --workspace=@quizmentor/web run typecheck",
+    "test:api": "npm --workspace=@quizmentor/api run test"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

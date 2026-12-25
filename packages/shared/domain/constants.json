@@ -1,0 +1,30 @@
+{
+  "languages": [
+    { "slug": "python", "name": "Python" },
+    { "slug": "java", "name": "Java" },
+    { "slug": "c", "name": "C" },
+    { "slug": "html", "name": "HTML" },
+    { "slug": "css", "name": "CSS" },
+    { "slug": "javascript", "name": "JavaScript" }
+  ],
+  "difficultyLevels": [
+    { "level": 1, "label": "basic", "minScore": 0, "maxScore": 33 },
+    { "level": 2, "label": "intermediate", "minScore": 34, "maxScore": 66 },
+    { "level": 3, "label": "advanced", "minScore": 67, "maxScore": 100 }
+  ],
+  "skillScoring": {
+    "minScore": 0,
+    "maxScore": 100,
+    "emaAlpha": 0.2
+  },
+  "sourceTypes": ["link", "pdf", "book", "note"],
+  "sourceStatuses": ["pending", "processing", "processed", "failed"],
+  "summaryStatuses": ["success", "failed"],
+  "defaults": {
+    "apiPort": 5000,
+    "webPort": 3000,
+    "redisPort": 6379,
+    "redisKeyPrefix": "quizmentor:",
+    "redisDefaultTtlSeconds": 300
+  }
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,6 +14,15 @@ from dotenv import load_dotenv
 LLM_DIR = Path(__file__).resolve().parent
 AI_MODELS_DIR = LLM_DIR.parent
 REPO_ROOT = AI_MODELS_DIR.parents[1]
+PACKAGES_DIR = REPO_ROOT / "packages"
+
+if str(PACKAGES_DIR) not in sys.path:
+    sys.path.insert(0, str(PACKAGES_DIR))
+
+try:
+    from shared.python.env_loader import load_root_env as _shared_load_root_env
+except ImportError:
+    _shared_load_root_env = None
 
 DEFAULT_LLM_PROVIDER = "gemini"
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
@@ -30,14 +40,13 @@ DEFAULT_TEMPERATURE = 0.1
 
 
 def _load_dotenv_files() -> None:
-    """Load environment variables from ai-models/.env or repo root .env without overriding."""
-    for env_path in (
-        AI_MODELS_DIR / ".env",
-        LLM_DIR / ".env",
-        REPO_ROOT / ".env",
-    ):
-        if env_path.exists():
-            load_dotenv(dotenv_path=env_path, override=False)
+    """Load environment variables from the shared monorepo root `.env` without overriding."""
+    if _shared_load_root_env is not None:
+        _shared_load_root_env(start_path=AI_MODELS_DIR, override=False)
+        return
+    root_env = REPO_ROOT / ".env"
+    if root_env.exists():
+        load_dotenv(dotenv_path=root_env, override=False)
 
 
 def _parse_float_env(name: str, default: float) -> float:

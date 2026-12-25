@@ -237,7 +237,7 @@ class GeminiProvider(BaseLLMProvider):
             return self._client
         if not _is_valid_configured_key(self.config.api_key):
             raise LLMAuthenticationError(
-                "GEMINI_API_KEY is not configured. Set a valid Gemini API key in apps/ai-models/.env."
+                "GEMINI_API_KEY is not configured. Set a valid Gemini API key in the root .env file."
             )
         timeout_ms = max(1, int(round(self.config.timeout_seconds * 1000)))
         self._client = genai.Client(

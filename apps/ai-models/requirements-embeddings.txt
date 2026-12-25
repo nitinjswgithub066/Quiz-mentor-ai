@@ -1,0 +1,10 @@
+# Embedding-specific dependencies for Milestone 7 (kept separate from requirements.txt for lightweight CI)
+# Install from apps/ai-models/ via:
+#   .venv/Scripts/python.exe -m pip install -r requirements-embeddings.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
+sentence-transformers==6.3.0
+transformers==5.16.1
+einops==0.8.2
+huggingface-hub==1.33.0
+
